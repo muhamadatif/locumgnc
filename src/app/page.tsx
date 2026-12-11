@@ -17,6 +17,9 @@ import { TestimonialsSection } from "@/components/testimonials-section";
 import { VacancyCard } from "@/components/vacancy-card";
 import { site } from "@/content/site";
 import { vacancies } from "@/content/vacancies";
+import { getPublicVacancies } from "@/lib/public-jobs";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: {
@@ -62,7 +65,11 @@ const values = [
   },
 ] as const;
 
-export default function HomePage() {
+export default async function HomePage() {
+  const liveVacancies = await getPublicVacancies(4);
+  const shownVacancies = liveVacancies.length > 0 ? liveVacancies : vacancies;
+  const showingSamples = liveVacancies.length === 0;
+
   return (
     <>
       <link
@@ -117,15 +124,20 @@ export default function HomePage() {
           </div>
 
           <div className="home-vacancy-grid">
-            {vacancies.map((vacancy) => (
-              <VacancyCard key={vacancy.id} vacancy={vacancy} />
+            {shownVacancies.map((vacancy) => (
+              <VacancyCard
+                key={vacancy.id}
+                vacancy={vacancy}
+                href={vacancy.jobId ? `/vacancies/${vacancy.jobId}` : undefined}
+              />
             ))}
           </div>
 
           <div className="vacancies-footer">
             <p className="vacancy-preview-note">
-              These four listings are sample content to demonstrate the design only.
-              They are not confirmed live vacancies.
+              {showingSamples
+                ? "These four listings are sample content to demonstrate the design only. They are not confirmed live vacancies."
+                : "Live vacancies published by the Locum GNC team."}
             </p>
             <Link className="text-link vacancy-view-all" href="/vacancies">
               View all vacancies <span aria-hidden="true">→</span>

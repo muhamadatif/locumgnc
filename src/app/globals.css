@@ -580,6 +580,15 @@ section {
   overflow-wrap: break-word;
 }
 
+.home-vacancy-card h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-vacancy-card h3 a:hover {
+  color: var(--red-ink);
+}
+
 .vacancy-category-pill {
   align-self: flex-start;
   margin-top: auto;
@@ -1413,6 +1422,24 @@ section {
 .field textarea {
   min-height: 140px;
   resize: vertical;
+}
+
+.field input.file-input {
+  padding: 10px 11px;
+  background: #f7fafc;
+  font-size: 13px;
+}
+
+.field input.file-input::file-selector-button {
+  margin-right: 12px;
+  padding: 8px 12px;
+  background: var(--blue);
+  border: 0;
+  border-radius: 2px;
+  color: var(--white);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .field input:focus,

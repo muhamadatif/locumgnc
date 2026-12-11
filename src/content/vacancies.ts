@@ -1,12 +1,15 @@
 export type Vacancy = {
   id: string;
+  jobId?: number;
   title: string;
   country: string;
   location: string;
   rate: string;
   contract: string;
-  category: "Doctors" | "Nurses" | "Allied Health";
+  category: string;
   isSample: boolean;
+  description?: string | null;
+  jobDate?: string | null;
 };
 
 /**

@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import nodemailer from "nodemailer";
+import { createApplication, type ApplicationType } from "@/lib/applications";
+import { dbConfigured } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,6 +69,117 @@ function clean(value: unknown) {
 function clientKey(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for");
   return forwarded?.split(",")[0]?.trim() || "unknown";
+}
+
+type EnquiryRecord = {
+  id: string;
+  createdAt: string;
+  form: FormName;
+  fields: Record<string, string>;
+};
+
+function applicationRecord(record: EnquiryRecord): {
+  type: ApplicationType;
+  position: string;
+  message: string;
+} {
+  const { fields } = record;
+
+  if (record.form === "organisations") {
+    const details = [
+      fields.organisation ? `Organisation: ${fields.organisation}` : "",
+      fields.specialty ? `Specialty or role: ${fields.specialty}` : "",
+      fields.message,
+    ].filter(Boolean);
+
+    return {
+      type: "client",
+      position: fields.specialty || "Staffing enquiry",
+      message: details.join("\n\n"),
+    };
+  }
+
+  if (record.form === "professionals") {
+    const details = [
+      fields.role ? `Role: ${fields.role}` : "",
+      fields.specialty ? `Specialty: ${fields.specialty}` : "",
+      fields.location ? `Preferred location: ${fields.location}` : "",
+      fields.message,
+    ].filter(Boolean);
+
+    return {
+      type: "register",
+      position: [fields.role, fields.specialty].filter(Boolean).join(" — "),
+      message: details.join("\n\n"),
+    };
+  }
+
+  return {
+    type: "enquiry",
+    position: fields.enquiryType || "Website enquiry",
+    message: fields.message,
+  };
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Email is optional: set all SMTP_* variables and MAIL_TO to enable it.
+// The enquiry is always stored to disk first, so a mail outage never loses it.
+async function sendEnquiryEmail(record: EnquiryRecord) {
+  const {
+    SMTP_HOST,
+    SMTP_PORT,
+    SMTP_USER,
+    SMTP_FROM,
+    MAIL_TO,
+  } = process.env;
+  // Accept the CRM's variable name too, so both apps can share one mailbox.
+  const SMTP_PASS = process.env.SMTP_PASS || process.env.SMTP_PASSWORD;
+
+  if (!SMTP_HOST || !SMTP_PORT || !SMTP_USER || !SMTP_PASS || !MAIL_TO) {
+    return false;
+  }
+
+  const port = Number(SMTP_PORT);
+  const transport = nodemailer.createTransport({
+    host: SMTP_HOST,
+    port,
+    secure: port === 465,
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+    tls: { minVersion: "TLSv1.2" },
+  });
+
+  const subject = `New ${record.form} enquiry — ${record.fields.name || "website"}`;
+  const rows = Object.entries(record.fields)
+    .filter(([, value]) => Boolean(value))
+    .map(([key, value]) => `${key}: ${value}`)
+    .join("\n");
+  const text = `A new enquiry was received on ${record.createdAt}.\n\n${rows}\n\nID: ${record.id}`;
+  const html = `<h2>New ${escapeHtml(record.form)} enquiry</h2><p>Received ${escapeHtml(record.createdAt)}</p><ul>${Object.entries(record.fields)
+    .filter(([, value]) => Boolean(value))
+    .map(
+      ([key, value]) =>
+        `<li><strong>${escapeHtml(key)}:</strong> ${escapeHtml(value)}</li>`,
+    )
+    .join("")}</ul><p>ID: ${escapeHtml(record.id)}</p>`;
+
+  await transport.sendMail({
+    from: SMTP_FROM || SMTP_USER,
+    to: MAIL_TO,
+    replyTo: record.fields.email || undefined,
+    subject,
+    text,
+    html,
+  });
+
+  return true;
 }
 
 export async function POST(request: Request) {
@@ -146,17 +260,45 @@ export async function POST(request: Request) {
     fields,
   };
 
-  try {
-    const storeDir =
-      process.env.ENQUIRY_STORE_DIR ?? path.join(process.cwd(), "data");
-    await mkdir(storeDir, { recursive: true });
-    await appendFile(
-      path.join(storeDir, "enquiries.jsonl"),
-      `${JSON.stringify(record)}\n`,
-      "utf8",
-    );
-  } catch (error) {
-    console.error("[enquiry] Could not write the enquiry to disk", error);
+  let stored = false;
+
+  if (dbConfigured) {
+    try {
+      const mapped = applicationRecord(record);
+      const applicationId = await createApplication({
+        name: fields.name,
+        email: fields.email,
+        phone: fields.phone,
+        position: mapped.position,
+        message: mapped.message,
+        type: mapped.type,
+        cvKey: null,
+      });
+      stored = Boolean(applicationId);
+    } catch (error) {
+      console.error("[enquiry] Could not write the enquiry to Neon", error);
+    }
+  }
+
+  // Keep the original file fallback so a database outage never loses a valid
+  // enquiry. When Neon is configured this is only used if the insert fails.
+  if (!stored) {
+    try {
+      const storeDir =
+        process.env.ENQUIRY_STORE_DIR ?? path.join(process.cwd(), "data");
+      await mkdir(storeDir, { recursive: true });
+      await appendFile(
+        path.join(storeDir, "enquiries.jsonl"),
+        `${JSON.stringify(record)}\n`,
+        "utf8",
+      );
+      stored = true;
+    } catch (error) {
+      console.error("[enquiry] Could not write the enquiry to disk", error);
+    }
+  }
+
+  if (!stored) {
     return NextResponse.json(
       {
         message:
@@ -164,6 +306,14 @@ export async function POST(request: Request) {
       },
       { status: 500 },
     );
+  }
+
+  // Optional: send the enquiry by SMTP. Storage above always happens first.
+  let emailSent = false;
+  try {
+    emailSent = await sendEnquiryEmail(record);
+  } catch (error) {
+    console.error("[enquiry] Could not send the enquiry email", error);
   }
 
   // Optional: forward the enquiry to an email/automation service such as Zapier,
@@ -187,6 +337,7 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     ok: true,
+    emailSent,
     message:
       "Thank you — your enquiry has been received. Our team will be in touch shortly.",
   });

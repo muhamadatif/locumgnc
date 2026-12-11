@@ -1,7 +1,12 @@
 import { Quote } from "lucide-react";
-import { testimonials } from "@/content/testimonials";
+import { testimonials as sampleTestimonials } from "@/content/testimonials";
+import { getPublicTestimonials } from "@/lib/public-content";
 
-export function TestimonialsSection() {
+export async function TestimonialsSection() {
+  const liveTestimonials = await getPublicTestimonials();
+  const testimonials =
+    liveTestimonials.length > 0 ? liveTestimonials : sampleTestimonials;
+
   return (
     <section className="testimonials-section" aria-labelledby="feedback-title">
       <div className="container">

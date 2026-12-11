@@ -21,6 +21,21 @@ details and partner logos from the legacy PHP site.
 Also generated: `sitemap.xml`, `robots.txt`, Open Graph image and
 `EmploymentAgency` JSON-LD.
 
+## CRM wiring
+
+- Live vacancies are read from the shared Neon `jobs` table (`status = 'open'`).
+- Homepage testimonials are read from the shared Neon `testimonials` table
+  (published only), falling back to the bundled sample quotes when empty.
+- `/vacancies/[id]` shows the vacancy and accepts an application with a CV.
+- New job applications are inserted into `applications` as `type = 'apply'`,
+  `status = 'new'`, with `job_id` and a relative `cv_url` key.
+- Contact, staffing and register-interest forms are inserted into the same
+  table as `enquiry`, `client` and `register`, so the CRM sees everything.
+- The homepage and `/vacancies` are force-dynamic so newly published jobs appear
+  without a rebuild.
+- CVs are written to the shared `CV_UPLOAD_DIR` folder (outside the website
+  root) and downloaded through the authenticated CRM route, not publicly.
+
 Legacy PHP URLs (`/about-us.php`, `/Vacancies.php`, `/contact.php`, etc.) are
 permanently redirected to the matching new routes in `next.config.ts`, so
 existing search results and inbound links keep working.
@@ -67,12 +82,22 @@ The three forms post to `POST /api/enquiry`. The route:
 - validates required fields and email format server-side,
 - ignores honeypot submissions,
 - rate-limits by IP (6 requests / 10 minutes per process),
-- appends each enquiry as one JSON line to `data/enquiries.jsonl`
-  (override the folder with `ENQUIRY_STORE_DIR`),
+- stores each enquiry in Neon (`applications`, status `new`) when
+  `DATABASE_URL` is set, so it appears in the CRM immediately,
+- falls back to one JSON line in `data/enquiries.jsonl` only if Neon is
+  unavailable (override the folder with `ENQUIRY_STORE_DIR`),
+- optionally emails the enquiry via SMTP when `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_USER`, `SMTP_PASS` and `MAIL_TO` are set (`SMTP_FROM` is optional),
 - optionally forwards the record to `ENQUIRY_WEBHOOK_URL`
   (Zapier, Make, n8n, transactional email API, etc.).
 
-Copy `.env.example` to `.env.local` for local use.
+Email failure never blocks or loses an enquiry: the record is stored first,
+and the API response includes `emailSent` so you can verify delivery.
+
+Copy `.env.example` to `.env.local` for local use. The domain's MX records point
+to Microsoft 365, so `smtp.office365.com:587` with an actual mailbox is the
+recommended SMTP route; GoDaddy/cPanel SMTP (`...secureserver.net:465`) is
+also supported and is already covered by the domain's SPF record.
 
 > File storage is enough for a single Node process. On hosts where the
 > filesystem is replaced on deploy, set `ENQUIRY_STORE_DIR` to a persistent
